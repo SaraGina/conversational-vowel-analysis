@@ -119,6 +119,13 @@ if set(sys_sp) != set(hum_sp) and len(sys_sp) == 2 and len(hum_sp) == 2:
           + ", ".join(f"'{k}' -> '{v}'" for k, v in speaker_map.items())
           + f" ({max(n_a, n_b)} vs {min(n_a, n_b)} matches for the two "
             "possible assignments).")
+elif len(sys_sp) == 1 and set(hum_sp) != set(sys_sp):
+    # a single recording: everything the system found is one speaker's, so
+    # every annotated token is compared with it, whatever its label
+    speaker_map = {h: sys_sp[0] for h in hum_sp}
+    print("NOTE: the system run has one speaker ('" + sys_sp[0] + "'); every "
+          "token of the annotation is compared with it ("
+          + ", ".join(f"'{h}'" for h in hum_sp) + ").")
 
 pairs, h_used = _match_tokens(0.0, speaker_map)
 time_offset = 0.0

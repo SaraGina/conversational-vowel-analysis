@@ -88,8 +88,16 @@ generated voices, or the two sides of a call exported separately — so each
 microphone holds only its own talker and there is no shared room sound. Each
 file's words then stay with that file's own speaker: no levels are compared,
 no duplicate copies are removed, and the `DISAGREE` and `ECHO?` flags cannot
-arise. In the browser app this is the separate-tracks box under **Options**.
-Leave it out for two microphones in the same room.
+arise. In the browser app this is **Two separate tracks, one voice each**
+under *How was the conversation recorded?* Leave it out for two microphones in
+the same room.
+
+**A single recording** is run by leaving `speaker_B` out (in the browser app,
+**One recording**). It is transcribed and searched as usual, and every word
+found is measured as `speaker_A`'s, with `speaker_A`'s formant ceiling. The
+recording is expected to hold one voice. If it holds more, their vowels are
+pooled under that one label and measured with one ceiling, since nothing tells
+the talkers apart: telling them apart needs two recordings.
 
 ## Measuring words that are already located
 
@@ -114,7 +122,7 @@ Four kinds of annotation are read:
 
 | File | How it is read |
 |---|---|
-| `.TextGrid` | Every labelled interval of one tier. By default the first interval tier that has any labelled interval — in a TextGrid this pipeline wrote, that is the word tier. `annotation_tier:` in the config names a different one. |
+| `.TextGrid` | Every labelled interval of one tier: the tier called `word` if there is one, as in every TextGrid this pipeline writes, or else the first interval tier that has any labelled interval. `annotation_tier:` in the config names a different one. |
 | `.xlsx` | The first sheet that names a word column and an onset column. |
 | `.csv` `.tsv` `.txt` | The same, by column name, with the separator detected. |
 | Audacity labels | `start`, `end`, `label` per line, with no header. Recognised by the first field being a number. |
@@ -123,12 +131,13 @@ For the table-shaped files, the word column may be called `Word`,
 `Trial_word`, `Intended_word`, `Target`, `Token`, `Label` or `Text`, and the
 onset column `Onset`, `Word_Start`, `Start`, `tStart`, `Begin` or `tmin`. Two
 more are used where present: an end (`Offset`, `Word_End`, `End`, `tEnd`,
-`tmax`) and a speaker (`Speaker`, `Participant`, `Talker`), whose values must
-match the labels in the config.
+`tmax`) and a speaker (`Speaker`, `Participant`, `Participant/Confederate`,
+`Talker`), whose values must match the labels in the config. Without a speaker
+column every word is measured in the first recording, and the run says so.
 
-A row whose end is missing is given a short window from its onset, its
-boundaries are found by silence detection inside it, and it is marked
-`FROM ONSET` in the `Boundaries` column. A TextGrid tier name is treated as a
+A row whose end is missing is given a 0.6 s window from its onset, the vowel
+is looked for inside that window, and the row is marked `FROM ONSET` in the
+`Boundaries` column. A TextGrid tier name is treated as a
 hint about the speaker: it is used when it matches a label in the config, and
 simply ignored when it does not.
 
@@ -142,16 +151,6 @@ pair's own formant ceiling to the words of that pair.
 vowel is looked for inside exactly that interval and nothing is adjusted
 behind the annotator's back.
 
-Every word is then measured a **second** time with the boundaries refined, and
-that result is reported alongside in `Onset_refined`, `Offset_refined`,
-`F1_refined` and `F2_refined`. These are a check rather than a competing
-answer, and most of the time they agree with the first measurement: refinement
-only moves a boundary when it finds a silence inside the margin, and an
-annotator who cut tightly leaves nothing to move. Where they differ, the
-difference is how much the placement of the word boundary moved F1 and F2 —
-which is otherwise impossible to tell apart from a disagreement about the
-measurement itself.
-
 The measurement is the same code on both routes, so a result obtained this way
 and one obtained from the recordings are directly comparable.
 
@@ -162,11 +161,27 @@ its recording, correct the boundaries that need it, and give the corrected
 file back through `annotations:` — the same words are then re-measured with
 the corrected boundaries.
 
+**A human reference made from these TextGrids is not independent of the
+system:** an annotator correcting a boundary that is already there tends to
+leave it where it is, and a word the system missed is not in the TextGrid to
+be seen. For a reference to validate the system against, every run also
+writes `Output/TextGrids_TO_ANNOTATE/`, one per recording, with three tiers:
+
+| Tier | What it holds |
+|---|---|
+| `vowel` | Nothing. The annotator marks each vowel, with no system boundary to lean on. |
+| `word` | The target words the system found, with its word boundaries. A word the annotator adds here is read like the others. |
+| `heard` | Every word the recogniser heard in that recording, so a target word the search missed is easy to spot and add to the `word` tier. |
+
+A target word the recogniser did not hear at all is still in neither tier. To
+know how many the system misses, part of each recording has to be annotated
+from scratch, by listening.
+
 What this route does **not** do is find anything. The token list is the
 annotation's, so it reports on whether an existing annotation was measured
 consistently, never on whether anything was missed. Finding words the
-annotator did not mark needs the full route: two recordings, one per speaker's
-own microphone, and the list of words to search for.
+annotator did not mark needs the full route: the recordings, and the list of
+words to search for.
 
 ## The output columns
 
@@ -254,14 +269,21 @@ might over-generate, and the reviewer might trim.
 Seven stages, in `Scripts/pipeline/`:
 
 1. **Transcription** (`transcribe_fw.py`): faster-whisper, word-level
-   timestamps, language forced, channel 1 only if the file is stereo
+   timestamps, language forced, channel 1 only if the file is stereo; the
+   whole recording is transcribed (no speech filter), each stretch decoded
+   without the previous text as a prompt
 2. **Token search** (`words.py`): expands each target word to
    phonetic-neighbour spellings the recogniser may produce
-3. **Speaker assignment** (`speaker.py`): acoustic, calibration-free; merges the
-   two microphones' copies of the same word
-4. **Boundary refinement** (`measure.py`): Praat silence detection on the word
-5. **Vowel identification** (`measure.py`): longest stretch where F2 is a
-   well-defined resonance (−3 dB bandwidth under 400 Hz)
+3. **Speaker assignment** (`speaker.py`): from the two transcripts and the two
+   microphones' local levels, calibration-free; merges the two microphones'
+   copies of the same word
+4. **Word end** (`measure.py`): the recogniser's start is kept; the end is
+   moved to where the sound stops (Praat silence detection), at most 150 ms
+   later and never earlier
+5. **Vowel identification** (`measure.py`): from the loudest voiced moment of
+   the word, widened while the sound stays voiced, within 9 dB of that peak
+   (300–3500 Hz) and not fricative-like (no more energy at 4–8 kHz than at
+   250–1500 Hz)
 6. **Measurement** (`measure.py`): F1/F2 averaged over the central third of the
    vowel
 7. **Annotation and output** (`analyze.py`): linguistic features, Bark
@@ -269,15 +291,14 @@ Seven stages, in `Scripts/pipeline/`:
 
 ### Three specific decisions made in the code
 
-**Speaker assignment is acoustic.** Each token is assigned by comparing the two
-recordings with each other: at every moment the pipeline takes the level in
-microphone A minus the level in microphone B, and the token goes to whichever of
-the two was the louder one while it was spoken.
-
-How much louder is not fixed in advance. The level differences measured across
-the whole conversation fall into two groups — one for the stretches where
-speaker A is the louder, one for speaker B — and the boundary is placed between
-them, separately for each recording. Nothing has to be calibrated beforehand.
+**Speaker assignment needs no calibration.** Each microphone hears its own
+speaker loudly and the other one faintly, so faintly that its transcript often
+misses the other speaker's words. A word that only one transcript contains is
+therefore given to that microphone's speaker. A word that both transcripts
+contain goes to the microphone in which it stands out more — each
+microphone's level taken against its own average over the surrounding 30
+seconds, which removes the difference in gain between the two microphones and
+any slow drift. Nothing is set or learned beforehand.
 
 The two files are also not required to start at the same moment. Because both
 microphones hear the same room, cross-correlating their two loudness curves
@@ -324,10 +345,10 @@ belongs to can be confirmed.
 - **Recogniser ceiling.** What the recogniser does not transcribe cannot be
   measured. Neighbour expansion reduces this but does not remove it.
 - **Formant ceilings** are set by hand per speaker and affect F1/F2.
-- **Vowel detection depends on F2 being trackable.** In noisy recordings, or in
-  tokens too short for a stable analysis, no stretch meets the bandwidth
-  criterion; the token then falls back to its voiced interval and is marked
-  `CHECK` rather than dropped.
+- **Vowel detection depends on the vowel being voiced.** A whispered vowel, or
+  one buried in noise, has no voiced moment to start from; the token is then
+  measured around its loudest non-fricative moment and marked `CHECK` rather
+  than dropped.
 - **Validation so far** covers L2 English (Japanese and Mandarin L1 speakers)
   over the /i–ɪ/, /u–ʊ/ and /ɑ–ʌ/ contrasts. Other contrasts and languages
   remain to be tested. Danish and Japanese are implemented but not yet

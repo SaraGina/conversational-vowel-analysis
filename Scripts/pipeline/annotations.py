@@ -26,7 +26,8 @@ _ONSET = ("onset", "word_start", "start", "tstart", "begin", "start_time",
           "tmin", "xmin")
 _OFFSET = ("offset", "word_end", "end", "tend", "stop", "end_time", "tmax",
            "xmax")
-_SPEAKER = ("speaker", "participant", "talker", "tier")
+_SPEAKER = ("speaker", "participant", "talker", "tier",
+            "participant/confederate", "confederate/participant")
 
 SHEET = (".xlsx", ".xlsm")
 DELIMITED = (".csv", ".tsv", ".txt")
@@ -57,12 +58,18 @@ def _number(v):
 def _from_textgrid(path, want_tier=None):
     """Every labelled interval of one tier, as (word, onset, end, tier name).
 
-    The tier is the one named in the config, or else the first interval tier
-    that has any labelled interval - which, in a TextGrid this pipeline
-    wrote, is the word tier.
+    The tier is the one named in the config, or else a tier called "word" -
+    the word tier of a TextGrid this pipeline wrote, whose vowel tier comes
+    first - or else the first interval tier that has any labelled interval.
     """
     tg = parselmouth.read(path)
     n_tiers = int(call(tg, "Get number of tiers"))
+    if not want_tier:
+        tier_names = [call(tg, "Get tier name", t)
+                      for t in range(1, n_tiers + 1)
+                      if call(tg, "Is interval tier", t)]
+        if any(_key(n) == "word" for n in tier_names):
+            want_tier = "word"
     names = []
     for t in range(1, n_tiers + 1):
         if not call(tg, "Is interval tier", t):
@@ -182,6 +189,12 @@ def read_annotations(path, audio_by_speaker, default_speaker, tier=None):
             f"{name} gave no usable rows. A sheet or delimited file needs a "
             f"column naming the word ({', '.join(_WORD[:4])}...) and one "
             f"giving its onset in seconds ({', '.join(_ONSET[:4])}...).")
+
+    if not any(spk for _, _, _, spk in found):
+        print(f"NOTE: {name} has no speaker column (Speaker, Participant, "
+              "...), so every word in it is measured in the recording of "
+              f"{default_speaker}. Words said by the other speaker will be "
+              "measured on the wrong microphone.")
 
     known = {str(k).strip().lower(): k for k in audio_by_speaker}
     out, unknown = [], set()

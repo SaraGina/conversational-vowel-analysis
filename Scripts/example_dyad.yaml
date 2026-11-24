@@ -11,9 +11,9 @@ speaker_A:
   transcript: speakerA_fw.json      # optional; transcribed automatically if absent
   label: Confederate
   max_formant: 5000                 # ~5000 lower voices, ~5500 higher voices
-speaker_B:
-  audio: speakerB.wav
-  transcript: speakerB_fw.json
+speaker_B:                          # leave speaker_B out for a single
+  audio: speakerB.wav               # recording: every word found in it is
+  transcript: speakerB_fw.json      # then measured as speaker_A's
   label: Participant
   max_formant: 5500
 

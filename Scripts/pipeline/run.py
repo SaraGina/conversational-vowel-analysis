@@ -2,11 +2,13 @@
 
 This is what `./run_dyad my_dyad.yaml` executes, from the Scripts folder.
 
-Steps: 
-1) transcribe both wavs if needed (faster-whisper), 
-2) import the transcripts, 
-3) find the target words and their phonetic neighbours, 
-4) assign each one to a speaker, 
+Steps:
+1) transcribe the wav(s) if needed (faster-whisper): two microphones, two
+   separate tracks, or a single recording,
+2) import the transcripts,
+3) find the target words and their phonetic neighbours,
+4) assign each one to a speaker (with a single recording, all to its one
+   speaker),
 5) measure with parselmouth, 
 6) write the combined Excel and the Praat TextGrids, and
 7) optionally build the comparison against a manual annotation.
@@ -71,12 +73,14 @@ def _transcript_for(audio_path, cfg_spk, language="en"):
     yet.
 
     The language is part of the file name, so that changing it does not reuse
-    a transcript made in the other one. English keeps the older name.
+    a transcript made in the other one. So is the transcription setting:
+    "_fw2" transcripts are made without the speech filter (version 1.3.0 on);
+    "_fw" ones, made with it by earlier versions, are not reused.
     """
     if cfg_spk.get("transcript"):
         return _find_file(cfg_spk["transcript"], [INPUT])
     stem = os.path.splitext(os.path.basename(audio_path))[0]
-    suffix = "_fw.json" if language == "en" else f"_fw_{language}.json"
+    suffix = "_fw2.json" if language == "en" else f"_fw2_{language}.json"
     json_path = os.path.join(INPUT, stem + suffix)
     if not os.path.isfile(json_path):
         print(f"\nTranscribing {stem} with faster-whisper "
@@ -114,10 +118,13 @@ def _config_problem(cfg):
     """Describes what is wrong with a config, or returns None if it is fine.
 
     """
-    # the annotation route measures words that are already located, so one
-    # recording is enough and there is nothing to compare between microphones
-    needed = (("speaker_A",) if cfg.get("annotations")
-              else ("speaker_A", "speaker_B"))
+    # speaker_B is needed only where it is given: without it there is one
+    # recording, on either route. Given but unreadable, it is a mistake.
+    needed = ("speaker_A", "speaker_B") if "speaker_B" in cfg else ("speaker_A",)
+    if cfg.get("separate_tracks") and "speaker_B" not in cfg:
+        return ("'separate_tracks: true' needs two tracks, but there is no "
+                "'speaker_B'. For a single recording, leave separate_tracks "
+                "out.")
     for key in needed:
         block = cfg.get(key)
         if not isinstance(block, dict):
@@ -189,9 +196,7 @@ def run_annotations(cfg):
     measurement on is the same code, so a result from this route and one from
     the recordings can be compared directly.
 
-    The boundaries given are kept as they are. Each word is also measured a
-    second time with the boundaries refined, under F1_refined and F2_refined,
-    so the effect of where the word was cut can be seen rather than assumed.
+    The boundaries given are kept as they are.
 
     Gives back the path of the Excel it wrote.
     """
@@ -225,8 +230,7 @@ def run_annotations(cfg):
     core_all = ({clean(r["Word"]) for r in inst}
                 | {w for sw in set_words for w in sw})
 
-    results = run_measurement(inst, max_formant, refine=False,
-                              also_refined=True)
+    results = run_measurement(inst, max_formant, refine=False)
     vocab = load_vocab(os.path.join(INPUT, "master_vocab.csv"))
     results = annotate(results, sets, set_words, core_all, vocab,
                        label_a, label_b,
@@ -255,28 +259,33 @@ def run_config(cfg):
     if cfg.get("annotations"):
         return run_annotations(cfg)
 
-    A, B = cfg["speaker_A"], cfg["speaker_B"]
+    # Without a speaker_B there is one recording: its words all go to
+    # speaker_A, and the speaker stage has nothing to compare.
+    A, B = cfg["speaker_A"], cfg.get("speaker_B")
     audio_a = _find_file(A["audio"], AUDIO_DIRS)
-    audio_b = _find_file(B["audio"], AUDIO_DIRS)
-    label_a, label_b = str(A["label"]), str(B["label"])
+    label_a = str(A["label"])
+    audio_b = _find_file(B["audio"], AUDIO_DIRS) if B else None
+    label_b = str(B["label"]) if B else None
 
     # The pipeline compares the two microphones against each other. It stops
     # if the user has given the same audio twice.
-    if _same_recording(audio_a, audio_b):
+    if B and _same_recording(audio_a, audio_b):
         raise RuntimeError(
             "speaker_A and speaker_B are the same recording "
             f"({os.path.basename(audio_a)} and {os.path.basename(audio_b)} "
             "hold identical audio). The pipeline needs the two separate "
-            "microphone recordings of one conversation, one per speaker.")
+            "microphone recordings of one conversation, one per speaker. "
+            "For a single recording, leave speaker_B out.")
 
     # Transcription with faster-whisper, if it has not been done already
     language = str(cfg.get("language", "en")).lower()
     ts_a = _transcript_for(audio_a, A, language)
-    ts_b = _transcript_for(audio_b, B, language)
+    ts_b = _transcript_for(audio_b, B, language) if B else None
 
-    # A- import transcripts + word search 
-    tokens = (import_transcript(ts_a, label_a)
-              + import_transcript(ts_b, label_b))
+    # A- import transcripts + word search
+    tokens = import_transcript(ts_a, label_a)
+    if B:
+        tokens += import_transcript(ts_b, label_b)
 
     parsed = _parse_pairs(cfg["pairs"])
     sets = [(name, ws) for name, ws, _ in parsed]
@@ -318,8 +327,9 @@ def run_config(cfg):
 
     # B- speaker assignment + acoustic measurement
     # tracks recorded apart have no shared room sound to compare: each file's
-    # words then stay with that file's own speaker
-    if cfg.get("separate_tracks"):
+    # words then stay with that file's own speaker, as do a single
+    # recording's
+    if not B or cfg.get("separate_tracks"):
         inst = assign_separate(matches, audio_a, audio_b, label_a, label_b)
     else:
         inst = assign_speaker(matches, audio_a, audio_b, label_a, label_b)
@@ -330,8 +340,9 @@ def run_config(cfg):
             if mf is not None and comp & sw:
                 r["MaxFormant"] = float(mf)
                 break
-    max_formant = {label_a: A.get("max_formant", 5500),
-                   label_b: B.get("max_formant", 5500)}
+    max_formant = {label_a: A.get("max_formant", 5500)}
+    if B:
+        max_formant[label_b] = B.get("max_formant", 5500)
     results = run_measurement(inst, max_formant)
 
     # C- annotate + write combined Excel 
@@ -344,14 +355,20 @@ def run_config(cfg):
     out_xlsx = os.path.join(OUTPUT, stem + "_ALL_sets_analysis.xlsx")
     write_excel(results, out_xlsx)
 
-    # Praat TextGrids with the system's boundaries, one per audio file. They
-    # are written on every run: corrected in Praat and given back through
-    # annotations: , they re-measure the same words with the corrected
-    # boundaries.
+    # Praat TextGrids, two kinds, one per audio file, written on every run:
+    #  - SYSTEM: the word and vowel boundaries the measurements used.
+    #    Corrected in Praat and given back through  annotations: , they
+    #    re-measure the same words with the corrected boundaries.
+    #  - TO_ANNOTATE: a starting point for a human reference. The words found,
+    #    every word the recogniser heard, and an empty vowel tier, so the
+    #    annotator's vowel boundaries owe nothing to the system's.
     print("\nWriting the TextGrids ...")
+    heard = [audio_a, ts_a] + ([audio_b, ts_b] if B else [])
     tg = subprocess.run(
         [sys.executable, os.path.join(SCRIPTS, "build_textgrids.py"),
-         out_xlsx, os.path.join(OUTPUT, "TextGrids_SYSTEM")],
+         out_xlsx, os.path.join(OUTPUT, "TextGrids_SYSTEM"),
+         "--annotate-dir", os.path.join(OUTPUT, "TextGrids_TO_ANNOTATE"),
+         "--heard", *heard],
         capture_output=True, text=True)
     print(tg.stdout, end="")
     if tg.returncode != 0:
