@@ -6,10 +6,10 @@ Steps:
 1) transcribe the wav(s) if needed (faster-whisper): two microphones, two
    separate tracks, or a single recording,
 2) import the transcripts,
-3) find the target words and their phonetic neighbours,
-4) assign each one to a speaker (with a single recording, all to its one
-   speaker),
-5) measure with parselmouth, 
+3) find the target words and, unless switched off, their phonetic neighbours,
+4) assign each one to a speaker (with separate tracks or a single recording,
+   each file's words to its own speaker),
+5) measure with parselmouth,
 6) write the combined Excel and the Praat TextGrids, and
 7) optionally build the comparison against a manual annotation.
 """
@@ -293,8 +293,17 @@ def run_config(cfg):
     # the words exactly as declared: anything found outside this set was
     # reached through a neighbour spelling, and gets flagged VARIANT
     core_all = {clean(w) for _, ws in sets for w in ws}
-    cand = expand_words([w for _, ws in sets for w in ws],
-                        default_dict_path(SCRIPTS, language), language)
+    # The neighbour search catches a vowel the recogniser wrote differently
+    # (ship for sheep). Where the pairs differ in a consonant instead
+    # (petal/pedal), the neighbours are other words (puddle), and it can be
+    # switched off.
+    if cfg.get("spelling_variants", True) is False:
+        cand = {clean(w): [clean(w)] for _, ws in sets for w in ws}
+        print("Spelling variants off: the words are searched exactly as "
+              "written.")
+    else:
+        cand = expand_words([w for _, ws in sets for w in ws],
+                            default_dict_path(SCRIPTS, language), language)
     set_words = []
     for name, ws in sets:
         expanded = set()

@@ -172,10 +172,21 @@ with tab_full:
                  "**Two separate tracks:** each file holds only its own "
                  "talker, with no shared room sound - the two sides of a "
                  "call exported separately, or a talker and a generated "
-                 "voice. Each file's words stay with that file's speaker.\n\n"
+                 "voice heard through headphones. Each file's words stay "
+                 "with that file's speaker.\n\n"
                  "**One recording:** a single file. All its words are "
                  "measured as one speaker's.")
         one = setup == "one"
+        if setup == "tracks":
+            st.info("**Each file must hold only its own talker** - for "
+                    "example, a participant who heard a generated voice "
+                    "through headphones, so that voice never reached their "
+                    "microphone. Every word found in a file is given to that "
+                    "file's speaker, and nothing is compared between the two "
+                    "files. If one microphone also picked up the other voice "
+                    "(through loudspeakers, or in the same room), that "
+                    "voice's words are counted twice, once in each file: "
+                    "choose **Two microphones in the same room** instead.")
         if one:
             st.info("**One recording, one voice.** Every word found is taken "
                     "as said by this speaker and measured with one formant "
@@ -576,6 +587,20 @@ with tab_full:
         win_end = w2c.number_input(
             "Analysis window end (s)", 0, 100000, 0,
             help="Ignore tokens after this time. Leave 0 to analyze to the end.")
+        variants = st.checkbox(
+            "Also search spelling variants (recommended when the pairs differ "
+            "in their vowel)", value=True,
+            help="The recogniser sometimes writes a word with another "
+                 "spelling or a neighbouring vowel - *sheap* or *ship* for "
+                 "*sheep*, *peddle* for *pedal* - and a non-native speaker "
+                 "may say it that way too. With this on, those spellings are "
+                 "also searched, and their tokens flagged VARIANT.\n\n"
+                 "**Turned off, those tokens are lost:** only the words "
+                 "exactly as listed are found. It is meant for pairs that "
+                 "differ in a consonant (*petal* / *pedal*), where most vowel "
+                 "neighbours are other words (*puddle*, *paddle*). The "
+                 "alternative is to leave it on and remove afterwards the "
+                 "VARIANT rows whose word is not the one you want.")
 
     st.caption(
         "Already have the words located by hand? The second tab measures them "
@@ -640,6 +665,8 @@ with tab_full:
                                 "label": label_b, "max_formant": mf_b}
         if setup == "tracks":
             cfg["separate_tracks"] = True
+        if not variants:
+            cfg["spelling_variants"] = False
         if human_name:
             cfg["human_excel"] = os.path.basename(human_name)
 
@@ -741,16 +768,26 @@ with tab_full:
                        "channel is probably much quieter/noisier than the other, "
                        "so its speaker's tokens get misassigned. Try the "
                        "denoised/level-matched exports of both channels.")
-        if "almost UNRELATED" in log_txt:
+        if "rises and falls very differently" in log_txt:
             st.warning("**The two recordings don't sound like the same room** "
                        "(their loudness patterns are uncorrelated — see the log). "
-                       "One of them is probably dominated by constant noise "
-                       "(try the denoised export) or the files are not from the "
-                       "same session. Speaker assignment cannot be trusted.")
-        if "appear to be OFFSET" in log_txt:
+                       "If they are tracks recorded apart on purpose — a talker "
+                       "and a generated voice, or the two sides of a call — "
+                       "choose **Two separate tracks** above and run again. "
+                       "Otherwise one of them is probably dominated by constant "
+                       "noise (try the denoised export) or the files are not "
+                       "from the same session, and the speaker assignment "
+                       "cannot be trusted.")
+        if "appear to start about" in log_txt:
             st.warning("**The two recordings appear to be out of sync** (see the "
                        "estimated offset in the log). Trim/synchronize the two "
                        "wav files so they start at the same moment, then re-run.")
+        if "were left out of the comparison because their word is not in the word list" in log_txt:
+            st.warning("**Some annotated tokens were left out of the comparison**, "
+                       "because their word is not in the word list (see which in "
+                       "the log). This usually means a word is spelled "
+                       "differently in the annotation and in the word list — "
+                       "*litre* and *liter* — so use the same spelling in both.")
         if "annotation appears shifted" in log_txt:
             st.info("**A global time offset was detected between the human "
                     "annotation and the audio** — matching was done with "

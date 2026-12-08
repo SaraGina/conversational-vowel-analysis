@@ -10,9 +10,11 @@ flags, how the stages work, and what the pipeline does not do.
 - **Python 3.9 or newer.** Praat itself arrives with the Install step: the
   `parselmouth` package carries Praat's own code, so the Praat application is
   not needed.
-- **Two mono or stereo `.wav` files**, one per speaker's own microphone. Both
-  microphones will pick up both speakers; the pipeline handles that. If a file
-  is stereo, only the first channel is read — the channels are never mixed.
+- **Mono or stereo `.wav` files**: normally two, one per speaker's own
+  microphone. Both microphones will pick up both speakers; the pipeline
+  handles that. Two tracks recorded apart, or a single recording, also work
+  (see `separate_tracks` and *A single recording* below). If a file is stereo,
+  only the first channel is read — the channels are never mixed.
 - **Single-syllable target words.** Each word is assumed to carry one vowel of
   interest, and one interval per word is measured. Words with more than one
   syllable are found and timed, but only one of their vowels is measured, with
@@ -75,7 +77,14 @@ hidden in a settings file.
 **`human_excel`** points at a manual annotation placed in `Output/`, to produce
 the optional comparison file. `Input/manual_annotation_template.xlsx` shows the
 columns expected, with a description of each on its second sheet; an existing
-annotation sheet works as it is, as long as those columns are present.
+annotation sheet works as it is, as long as those columns are present. The
+comparison takes the annotation rows marked `MP` and matches them to the
+system's tokens by speaker, by time and by pair, so each annotated word has to
+be found in the word list (`Input/master_vocab.csv`, which the browser app
+fills from the pairs typed in). An `MP` row whose word is not in that list —
+usually a word spelled one way in the annotation and another in the pairs,
+*litre* and *liter* — cannot be matched to anything; it is left out, and the
+run lists those words in a warning.
 
 **`segment_gap`** groups repeated discussions of the *same* word pair. If a pair
 is talked about, then not mentioned for longer than this many seconds, its next
@@ -84,13 +93,22 @@ from a later return to it. It does not mark a change of word pair: each pair is
 segmented on its own. The browser app uses a fixed value and does not expose it.
 
 **`separate_tracks`** declares that the two files are tracks recorded apart —
-generated voices, or the two sides of a call exported separately — so each
-microphone holds only its own talker and there is no shared room sound. Each
-file's words then stay with that file's own speaker: no levels are compared,
-no duplicate copies are removed, and the `DISAGREE` and `ECHO?` flags cannot
-arise. In the browser app this is **Two separate tracks, one voice each**
-under *How was the conversation recorded?* Leave it out for two microphones in
-the same room.
+a talker and a generated voice, or the two sides of a call exported
+separately — so each file holds only its own talker and there is no shared
+room sound. Each file's words then stay with that file's own speaker: no
+levels are compared, no duplicate copies are removed, and the `DISAGREE` and
+`ECHO?` flags cannot arise. In the browser app this is **Two separate tracks,
+one voice each** under *How was the conversation recorded?*
+
+**This setting assumes that each file holds only its own talker** — for
+instance, a participant who heard a generated voice through headphones, so
+that voice never reached their microphone. If one microphone also picked up
+the other voice (through loudspeakers, or because both talkers were in the
+same room), that voice's words are found in both files and counted twice, once
+for each speaker. Leave the setting out for two microphones in the same room:
+that is the default, and it is what the validation reported here used. If the
+speaker stage finds that the two recordings' loudness rises and falls very
+differently, its warning suggests this setting.
 
 **A single recording** is run by leaving `speaker_B` out (in the browser app,
 **One recording**). It is transcribed and searched as usual, and every word
@@ -98,6 +116,23 @@ found is measured as `speaker_A`'s, with `speaker_A`'s formant ceiling. The
 recording is expected to hold one voice. If it holds more, their vowels are
 pooled under that one label and measured with one ceiling, since nothing tells
 the talkers apart: telling them apart needs two recordings.
+
+**`spelling_variants: false`** searches the words exactly as written. By
+default the search also looks for spelling variants: other spellings of the
+same pronunciation, and words that differ from a target in one similar vowel
+(see *Target words are expanded phonetically* below). That is what a study of
+vowel contrasts wants. Where the two words of a pair differ in a consonant
+instead (*petal* / *pedal*), most vowel neighbours are other words — *puddle*
+and *paddle* for *pedal* — and switching the variants off keeps them out.
+**The price is that the tokens the recogniser spelled differently are then
+lost**: *peddle* for *pedal* is no longer found either. The alternative is to
+leave the variants on and remove afterwards the `VARIANT` rows whose word is
+not the one wanted. In the browser app this is the **Also search spelling
+variants** box under *Options*.
+
+**A single word, not a pair**, is entered by writing it in both places of a
+pair — `boss_only: [boss, boss]`, or the same word as *Word 1* and *Word 2*
+in the browser app. It is searched and measured like any other.
 
 ## Measuring words that are already located
 
@@ -271,12 +306,18 @@ Seven stages, in `Scripts/pipeline/`:
 1. **Transcription** (`transcribe_fw.py`): faster-whisper, word-level
    timestamps, language forced, channel 1 only if the file is stereo; the
    whole recording is transcribed (no speech filter), each stretch decoded
-   without the previous text as a prompt
+   without the previous text as a prompt. When the recogniser still gets
+   stuck in a loop, it writes the same phrase many times over at one and the
+   same instant; on import (`importer.py`) a word that appears three or more
+   times at one instant keeps only its first copy, and the log says how many
+   were removed
 2. **Token search** (`words.py`): expands each target word to
-   phonetic-neighbour spellings the recogniser may produce
+   phonetic-neighbour spellings the recogniser may produce, unless
+   `spelling_variants: false`
 3. **Speaker assignment** (`speaker.py`): from the two transcripts and the two
    microphones' local levels, calibration-free; merges the two microphones'
-   copies of the same word
+   copies of the same word. With separate tracks or a single recording, each
+   file's words go to its own speaker
 4. **Word end** (`measure.py`): the recogniser's start is kept; the end is
    moved to where the sound stops (Praat silence detection), at most 150 ms
    later and never earlier
@@ -328,7 +369,9 @@ dictionary: a candidate must share the consonant skeleton and differ in exactly
 one vowel, and that vowel must lie within distance 1 in the height/backness
 plane. So *pole* is kept as a candidate for *pool*/*pull*, while *peel* is
 rejected. Tokens found this way carry a `VARIANT` flag, so the word each one
-belongs to can be confirmed.
+belongs to can be confirmed. The expansion is meant for pairs that differ in
+their vowel; for pairs that differ in a consonant it can be switched off with
+`spelling_variants: false`.
 
 **The measurement engine is Praat, using Parselmouth.**
 
@@ -362,3 +405,10 @@ belongs to can be confirmed.
 `v1.0.0` is the version used for the AVSP 2026 presentation, archived with its
 own DOI. Later versions extend the pipeline beyond that study; use the release
 that matches the work being cited.
+
+`v1.3.0` is the version used for the JASA Express Letters manuscript. It
+transcribes the whole recording, without the speech filter, and assigns each
+word to a speaker from the two transcripts and the microphones' local levels.
+It finds the vowel from the word's loudest voiced moment, and adds two
+recording setups (separate tracks, a single recording) and the option to
+switch the spelling variants off.

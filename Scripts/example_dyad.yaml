@@ -33,12 +33,22 @@ pairs:
 segment_gap: 45          # gap (s) between two tokens of the SAME pair
                          # that starts a new discussion segment for it
 
-# Optional: the two files are tracks recorded apart - generated voices, or
-# the two sides of a call exported separately - so each microphone holds only
-# its own talker and there is no shared room sound. Each file's words then
+# Optional: the two files are tracks recorded apart - a talker and a generated
+# voice heard through headphones, or the two sides of a call exported
+# separately - so each file holds ONLY its own talker. Each file's words then
 # stay with that file's own speaker, and nothing is compared between the
-# microphones. Leave it out for two microphones in the same room.
+# files. If a microphone also picked up the other voice, that voice's words
+# are counted twice. Leave it out for two microphones in the same room.
 # separate_tracks: true
+
+# Optional: the search also looks for spelling variants - other spellings and
+# words that differ from a target only in a similar vowel (sheap or ship for
+# sheep, peddle for pedal), flagged VARIANT. Switch it off when the pairs
+# differ in a consonant (petal/pedal), where the vowel neighbours (puddle) are
+# other words; the tokens the recogniser spelled differently are then lost.
+# spelling_variants: false
+
+# A single word instead of a pair: write it twice, as in  boss_only: [boss, boss]
 
 # Optional: measure words that are already located, instead of searching for
 # them. With this line the first three stages are skipped: no transcription,

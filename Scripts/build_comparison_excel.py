@@ -68,7 +68,11 @@ six, S = _read_sheet(sys.argv[1])
 hix, H = _read_sheet(sys.argv[2])
 out = sys.argv[3]
 
-def _pair_name(row, ix):  return clean(row[ix["Pair"]]) if "Pair" in ix else ""
+def _pair_name(row, ix):
+    """The row's pair, cleaned; empty for a word that belongs to no pair (an
+    empty cell, which openpyxl reads as None, must not become a pair called
+    "none")."""
+    return clean(row[ix["Pair"]] or "") if "Pair" in ix else ""
 # minimal-pair tokens only (non-empty Pair) on both sides
 Sm = [r for r in S if _pair_name(r, six)]
 Hm = [r for r in H if _pair_name(r, hix)]
