@@ -68,7 +68,11 @@ six, S = _read_sheet(sys.argv[1])
 hix, H = _read_sheet(sys.argv[2])
 out = sys.argv[3]
 
-def _pair_name(row, ix):  return clean(row[ix["Pair"]]) if "Pair" in ix else ""
+def _pair_name(row, ix):
+    """The row's pair, cleaned; empty for a word that belongs to no pair (an
+    empty cell, which openpyxl reads as None, must not become a pair called
+    "none")."""
+    return clean(row[ix["Pair"]] or "") if "Pair" in ix else ""
 # minimal-pair tokens only (non-empty Pair) on both sides
 Sm = [r for r in S if _pair_name(r, six)]
 Hm = [r for r in H if _pair_name(r, hix)]
@@ -119,6 +123,13 @@ if set(sys_sp) != set(hum_sp) and len(sys_sp) == 2 and len(hum_sp) == 2:
           + ", ".join(f"'{k}' -> '{v}'" for k, v in speaker_map.items())
           + f" ({max(n_a, n_b)} vs {min(n_a, n_b)} matches for the two "
             "possible assignments).")
+elif len(sys_sp) == 1 and set(hum_sp) != set(sys_sp):
+    # a single recording: everything the system found is one speaker's, so
+    # every annotated token is compared with it, whatever its label
+    speaker_map = {h: sys_sp[0] for h in hum_sp}
+    print("NOTE: the system run has one speaker ('" + sys_sp[0] + "'); every "
+          "token of the annotation is compared with it ("
+          + ", ".join(f"'{h}'" for h in hum_sp) + ").")
 
 pairs, h_used = _match_tokens(0.0, speaker_map)
 time_offset = 0.0

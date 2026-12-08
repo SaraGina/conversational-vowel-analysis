@@ -136,10 +136,11 @@ tab_full, tab_ann = st.tabs([
 
 with tab_full:
     st.markdown(
-        "**Finds the words itself.** Give the two recordings - one per "
-        "speaker's own microphone - and the words to look for. It transcribes "
-        "them, finds every instance, works out who said each one, and measures "
-        "it. This is the route that can find tokens an annotation missed.")
+        "**Finds the words itself.** Give the recordings - two microphones, "
+        "two separate tracks, or a single recording - and the words to look "
+        "for. It transcribes them, finds every instance, works out who said "
+        "each one, and measures it. This is the route that can find tokens an "
+        "annotation missed.")
 
     with st.container(border=True):
         st.subheader("Speakers")
@@ -157,21 +158,63 @@ with tab_full:
                     "words will be searched exactly as written, without the "
                     "spelling-variant recovery.")
 
+        SETUPS = {
+            "room": "Two microphones in the same room",
+            "tracks": "Two separate tracks, one voice each",
+            "one": "One recording",
+        }
+        setup = st.radio(
+            "How was the conversation recorded?", list(SETUPS),
+            format_func=lambda k: SETUPS[k], key="setup",
+            help="**Two microphones in the same room:** each speaker wears "
+                 "their own microphone, and both microphones hear both "
+                 "voices. The pipeline works out who said each word.\n\n"
+                 "**Two separate tracks:** each file holds only its own "
+                 "talker, with no shared room sound - the two sides of a "
+                 "call exported separately, or a talker and a generated "
+                 "voice heard through headphones. Each file's words stay "
+                 "with that file's speaker.\n\n"
+                 "**One recording:** a single file. All its words are "
+                 "measured as one speaker's.")
+        one = setup == "one"
+        if setup == "tracks":
+            st.info("**Each file must hold only its own talker** - for "
+                    "example, a participant who heard a generated voice "
+                    "through headphones, so that voice never reached their "
+                    "microphone. Every word found in a file is given to that "
+                    "file's speaker, and nothing is compared between the two "
+                    "files. If one microphone also picked up the other voice "
+                    "(through loudspeakers, or in the same room), that "
+                    "voice's words are counted twice, once in each file: "
+                    "choose **Two microphones in the same room** instead.")
+        if one:
+            st.info("**One recording, one voice.** Every word found is taken "
+                    "as said by this speaker and measured with one formant "
+                    "ceiling. If the recording holds more than one voice, "
+                    "their vowels are pooled under this one label - use two "
+                    "recordings to tell the speakers apart.")
+
         col1, col2 = st.columns(2)
+        mic = "own mic" if setup == "room" else "track"
         with col1:
-            st.markdown("**Speaker A** · native")
-            up_a = st.file_uploader("Recording — own mic (.wav) :red[*]",
-                                    type=["wav"], key="ua")
-            label_a = st.text_input("Label :red[*]", "Confederate")
+            st.markdown("**Speaker**" if one else "**Speaker A** · native")
+            up_a = st.file_uploader(
+                f"Recording{'' if one else ' — ' + mic} (.wav) :red[*]",
+                type=["wav"], key="ua")
+            label_a = st.text_input("Label :red[*]",
+                                    "Talker 1" if one else "Confederate",
+                                    key=f"la_{one}")
             mf_a = st.number_input("Formant ceiling (Hz)", 4000, 6000, 5000, step=100,
                                    key="fa", help=MF_HELP)
-        with col2:
-            st.markdown("**Speaker B** · nonnative")
-            up_b = st.file_uploader("Recording — own mic (.wav) :red[*]",
-                                    type=["wav"], key="ub")
-            label_b = st.text_input("Label :red[*]", "Participant")
-            mf_b = st.number_input("Formant ceiling (Hz)", 4000, 6000, 5500, step=100,
-                                   key="fb", help=MF_HELP)
+        up_b, label_b, mf_b = None, None, None
+        if not one:
+            with col2:
+                st.markdown("**Speaker B** · nonnative")
+                up_b = st.file_uploader(f"Recording — {mic} (.wav) :red[*]",
+                                        type=["wav"], key="ub")
+                label_b = st.text_input("Label :red[*]", "Participant")
+                mf_b = st.number_input("Formant ceiling (Hz)", 4000, 6000, 5500,
+                                       step=100, key="fb", help=MF_HELP)
 
     # --- suggest linguistic features from the bundled pronunciation dictionary --
     # ARPAbet -> IPA. Used only to pre-fill the form; the user always confirms.
@@ -378,9 +421,10 @@ with tab_full:
 
     with st.container(border=True):
         st.subheader("Minimal pairs :red[*]")
-        st.caption("**You choose the words here.** The pipeline will search the two "
-                   "recordings for exactly these words and measure every instance it "
-                   "finds. Edit any cell, remove a pair with its 🗑️ button, or add "
+        st.caption("**You choose the words here.** The pipeline will search "
+                   f"{'the recording' if one else 'the two recordings'} for "
+                   "exactly these words and measure every instance it finds. "
+                   "Edit any cell, remove a pair with its 🗑️ button, or add "
                    "your own below.")
 
         up_list = st.file_uploader(
@@ -543,6 +587,20 @@ with tab_full:
         win_end = w2c.number_input(
             "Analysis window end (s)", 0, 100000, 0,
             help="Ignore tokens after this time. Leave 0 to analyze to the end.")
+        variants = st.checkbox(
+            "Also search spelling variants (recommended when the pairs differ "
+            "in their vowel)", value=True,
+            help="The recogniser sometimes writes a word with another "
+                 "spelling or a neighbouring vowel - *sheap* or *ship* for "
+                 "*sheep*, *peddle* for *pedal* - and a non-native speaker "
+                 "may say it that way too. With this on, those spellings are "
+                 "also searched, and their tokens flagged VARIANT.\n\n"
+                 "**Turned off, those tokens are lost:** only the words "
+                 "exactly as listed are found. It is meant for pairs that "
+                 "differ in a consonant (*petal* / *pedal*), where most vowel "
+                 "neighbours are other words (*puddle*, *paddle*). The "
+                 "alternative is to leave it on and remove afterwards the "
+                 "VARIANT rows whose word is not the one you want.")
 
     st.caption(
         "Already have the words located by hand? The second tab measures them "
@@ -551,12 +609,18 @@ with tab_full:
         "not list.")
 
     if st.button("▶ Run pipeline", type="primary", use_container_width=True):
-        if up_a is None or up_b is None:
-            st.error("Please select the two .wav recordings first (one per speaker).")
+        if up_a is None:
+            st.error("Please select the .wav recording first."
+                     if one else
+                     "Please select the two .wav recordings first (one per speaker).")
+            st.stop()
+        if not one and up_b is None:
+            st.error("Please select the two .wav recordings first (one per "
+                     "speaker), or choose **One recording** above.")
             st.stop()
         # Two recordings of one conversation normally have the same size, so only
         # the name is checked here; run_config compares the audio itself.
-        if up_a.name == up_b.name:
+        if not one and up_a.name == up_b.name:
             st.error("**Both speakers point at the same file.** The pipeline "
                      "compares the two microphones against each other, so it "
                      "needs the two separate recordings of one conversation, one "
@@ -587,17 +651,22 @@ with tab_full:
         with st.spinner("Storing the selected files in the project folder "
                         "(on this computer)..."):
             audio_a = save_into(up_a, INPUT)
-            audio_b = save_into(up_b, INPUT)
+            audio_b = save_into(up_b, INPUT) if not one else None
             human_name = save_into(up_h, OUTPUT) if up_h is not None else None
 
         cfg = {
             "speaker_A": {"audio": os.path.basename(audio_a), "label": label_a,
                           "max_formant": mf_a},
-            "speaker_B": {"audio": os.path.basename(audio_b), "label": label_b,
-                          "max_formant": mf_b},
             "pairs": cfg_pairs, "segment_gap": SEGMENT_GAP, "language": language,
             "analysis_start": win_start, "analysis_end": win_end,
         }
+        if not one:
+            cfg["speaker_B"] = {"audio": os.path.basename(audio_b),
+                                "label": label_b, "max_formant": mf_b}
+        if setup == "tracks":
+            cfg["separate_tracks"] = True
+        if not variants:
+            cfg["spelling_variants"] = False
         if human_name:
             cfg["human_excel"] = os.path.basename(human_name)
 
@@ -638,9 +707,10 @@ with tab_full:
                 return "Reading the transcripts...", 0.55
             if "Transcribing" in txt:
                 n_done = txt.count("Wrote ")
-                return (f"Transcribing recording {min(n_done + 1, 2)} of 2 - "
-                        "the long step (~10 min per 50-min file)...",
-                        0.10 + 0.22 * n_done)
+                n_rec = 1 if one else 2
+                return (f"Transcribing recording {min(n_done + 1, n_rec)} of "
+                        f"{n_rec} - the long step (~10 min per 50-min file)...",
+                        0.10 + 0.44 / n_rec * n_done)
             return "Starting...", 0.03
 
         worker = threading.Thread(target=_work, daemon=True)
@@ -692,16 +762,26 @@ with tab_full:
                        "channel is probably much quieter/noisier than the other, "
                        "so its speaker's tokens get misassigned. Try the "
                        "denoised/level-matched exports of both channels.")
-        if "almost UNRELATED" in log_txt:
+        if "rises and falls very differently" in log_txt:
             st.warning("**The two recordings don't sound like the same room** "
                        "(their loudness patterns are uncorrelated — see the log). "
-                       "One of them is probably dominated by constant noise "
-                       "(try the denoised export) or the files are not from the "
-                       "same session. Speaker assignment cannot be trusted.")
-        if "appear to be OFFSET" in log_txt:
+                       "If they are tracks recorded apart on purpose — a talker "
+                       "and a generated voice, or the two sides of a call — "
+                       "choose **Two separate tracks** above and run again. "
+                       "Otherwise one of them is probably dominated by constant "
+                       "noise (try the denoised export) or the files are not "
+                       "from the same session, and the speaker assignment "
+                       "cannot be trusted.")
+        if "appear to start about" in log_txt:
             st.warning("**The two recordings appear to be out of sync** (see the "
                        "estimated offset in the log). Trim/synchronize the two "
                        "wav files so they start at the same moment, then re-run.")
+        if "were left out of the comparison because their word is not in the word list" in log_txt:
+            st.warning("**Some annotated tokens were left out of the comparison**, "
+                       "because their word is not in the word list (see which in "
+                       "the log). This usually means a word is spelled "
+                       "differently in the annotation and in the word list — "
+                       "*litre* and *liter* — so use the same spelling in both.")
         if "annotation appears shifted" in log_txt:
             st.info("**A global time offset was detected between the human "
                     "annotation and the audio** — matching was done with "

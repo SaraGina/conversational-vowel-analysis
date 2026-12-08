@@ -14,6 +14,7 @@ Onset, F1, F2, F1_Bark, F2_Bark
 Usage: python3 extract_human_reference.py COMPLETE_HUMAN.xlsx master_vocab.csv OUT.xlsx
 """
 import sys, os, csv, re
+from collections import Counter
 import openpyxl
 from openpyxl.styles import Font
 
@@ -96,6 +97,8 @@ if missing:
              f"{', '.join(h for h in hdr if h)}")
 
 rows_out, skipped = [], 0
+no_pair = Counter()          # annotated MP words that belong to no pair
+no_word = 0                  # MP rows with a time but no word at all
 for r in range(2, ws.max_row + 1):
     vals = [ws.cell(r, c + 1).value for c in range(len(hdr))]
     if str(vals[iType] or "").strip().upper() != "MP":
@@ -114,6 +117,10 @@ for r in range(2, ws.max_row + 1):
                  and clean(str(vals[i])) in word2pair), "")
     if not pair:
         skipped += 1
+        if clean(word):
+            no_pair[clean(word)] += 1
+        else:
+            no_word += 1
         continue
     f1, f2 = _to_number(vals[iF1]) if iF1 is not None else None, _to_number(vals[iF2]) if iF2 is not None else None
     # normalize speaker capitalization ("participant" -> "Participant")
@@ -133,4 +140,17 @@ for row in rows_out:
     o.append(row)
 out.save(out_path)
 print(f"MP tokens extracted: {len(rows_out)} (skipped {skipped}: no time or unknown word)")
+if no_pair:
+    # a word spelled one way in the annotation and another in the word list
+    # (litre / liter) silently drops out of the comparison: say which
+    print(f"WARNING: {sum(no_pair.values())} annotated token(s) marked MP "
+          "were left out of the comparison because their word is not in the "
+          "word list (no pair for it in master_vocab.csv): "
+          + ", ".join(f"{w} ({n})" for w, n in no_pair.most_common())
+          + ". If a word is spelled differently in the annotation and in the "
+            "word list (e.g. litre / liter), use the same spelling in both.")
+if no_word:
+    print(f"NOTE: {no_word} row(s) marked MP have a time but no word in the "
+          "Trial_word, Intended_word or Perceived_word column, and were left "
+          "out.")
 print(f"-> {out_path}")

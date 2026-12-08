@@ -31,7 +31,9 @@ in the design is specific to those words or to English.
 - **Python 3.9 or newer.** That is all — Praat arrives with the Install step
   below, so the Praat application is not needed.
 - **Two `.wav` files**, one per speaker's own microphone. Both microphones will
-  pick up both speakers; the pipeline handles that.
+  pick up both speakers; the pipeline handles that. Two tracks recorded apart
+  (a talker and a generated voice, for instance) or a single recording also
+  work: see [DOCUMENTATION.md](DOCUMENTATION.md).
 - **Single-syllable target words**, and a language the recogniser knows:
   `en` (English), `da` (Danish) or `ja` (Japanese).
 

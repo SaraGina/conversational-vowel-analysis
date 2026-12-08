@@ -20,6 +20,11 @@ How it is done:
   5. If the same word comes from both speakers less than a second apart, flag
      both with ECHO? - it may be a genuine repetition, or one utterance whose
      two copies were split between the speakers.
+
+Tracks recorded apart, with no shared room sound, have nothing to compare:
+`assign_separate` is for those, keeping each file's words with that file's
+own speaker. It also serves a single recording, whose words all go to its one
+speaker.
 """
 import math
 import numpy as np
@@ -95,7 +100,10 @@ def assign_speaker(matches, audio_a, audio_b, speaker_a, speaker_b):
         print(f"WARNING: the loudness of the two recordings rises and falls "
               f"very differently (they match {peak_corr:.2f} out of 1). If "
               "they are not the two microphones of one conversation, recorded "
-              "in sync, the speaker assignment will be wrong.")
+              "in sync, the speaker assignment will be wrong. If they are "
+              "tracks recorded apart on purpose, with no shared room sound, "
+              "set  separate_tracks: true  in the config (in the browser app, "
+              "choose \"Two separate tracks\").")
 
     # B - each recording's level against its own average over 30 seconds
     win = max(1, int(30 / FRAME_DUR))
@@ -219,4 +227,35 @@ def assign_speaker(matches, audio_a, audio_b, speaker_a, speaker_b):
     elif len(out) >= 20 and min(na, nb) / len(out) < 0.10:
         print("WARNING: speaker assignment is EXTREMELY unbalanced "
               f"({na} vs {nb}). Do not trust the speaker labels as is.")
+    return out
+
+
+def assign_separate(matches, audio_a, audio_b, speaker_a, speaker_b):
+    """Keeps each file's words with that file's own speaker.
+
+    For tracks recorded apart, with no shared room sound: each file holds only
+    its own talker, so there is no level to compare, no duplicate copy to
+    remove, and no crosstalk for the ECHO? flag to catch.
+
+    With a single recording, audio_b and speaker_b are None, and every word
+    goes to speaker_a.
+    """
+    audio = {speaker_a: audio_a}
+    if speaker_b is not None:
+        audio[speaker_b] = audio_b
+    out = [{
+        "Speaker": m["speaker"],
+        "Word": m["word"], "tStart": m["tStart"], "tEnd": m["tEnd"],
+        "AudioFile": audio[m["speaker"]],
+        "LevelDiff_dB": None,
+        "HeardAs": m.get("heard_as", ""),
+        "WordCheck": "", "EchoCheck": "",
+    } for m in sorted(matches, key=lambda m: (m["speaker"], m["tStart"]))]
+    if speaker_b is None:
+        print(f"{len(out)} instance(s), one recording: all given to "
+              f"{speaker_a}.")
+    else:
+        na = sum(1 for r in out if r["Speaker"] == speaker_a)
+        print(f"{len(out)} instance(s), tracks kept separate: "
+              f"{na} {speaker_a}, {len(out) - na} {speaker_b}.")
     return out

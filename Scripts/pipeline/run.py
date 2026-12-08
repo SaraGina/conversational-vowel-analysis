@@ -2,12 +2,14 @@
 
 This is what `./run_dyad my_dyad.yaml` executes, from the Scripts folder.
 
-Steps: 
-1) transcribe both wavs if needed (faster-whisper), 
-2) import the transcripts, 
-3) find the target words and their phonetic neighbours, 
-4) assign each one to a speaker, 
-5) measure with parselmouth, 
+Steps:
+1) transcribe the wav(s) if needed (faster-whisper): two microphones, two
+   separate tracks, or a single recording,
+2) import the transcripts,
+3) find the target words and, unless switched off, their phonetic neighbours,
+4) assign each one to a speaker (with separate tracks or a single recording,
+   each file's words to its own speaker),
+5) measure with parselmouth,
 6) write the combined Excel, and
 7) optionally build the comparison against a manual annotation plus the Praat
 TextGrids.
@@ -24,7 +26,7 @@ from .words import (clean, find_words, expand_words, default_dict_path,
                     NO_WORD_SPACING,
                     LANGUAGES)
 from .annotations import read_annotations
-from .speaker import assign_speaker
+from .speaker import assign_speaker, assign_separate
 from .measure import run_measurement
 from .analyze import annotate, load_vocab, write_excel
 
@@ -117,10 +119,13 @@ def _config_problem(cfg):
     """Describes what is wrong with a config, or returns None if it is fine.
 
     """
-    # the annotation route measures words that are already located, so one
-    # recording is enough and there is nothing to compare between microphones
-    needed = (("speaker_A",) if cfg.get("annotations")
-              else ("speaker_A", "speaker_B"))
+    # speaker_B is needed only where it is given: without it there is one
+    # recording, on either route. Given but unreadable, it is a mistake.
+    needed = ("speaker_A", "speaker_B") if "speaker_B" in cfg else ("speaker_A",)
+    if cfg.get("separate_tracks") and "speaker_B" not in cfg:
+        return ("'separate_tracks: true' needs two tracks, but there is no "
+                "'speaker_B'. For a single recording, leave separate_tracks "
+                "out.")
     for key in needed:
         block = cfg.get(key)
         if not isinstance(block, dict):
@@ -255,28 +260,33 @@ def run_config(cfg):
     if cfg.get("annotations"):
         return run_annotations(cfg)
 
-    A, B = cfg["speaker_A"], cfg["speaker_B"]
+    # Without a speaker_B there is one recording: its words all go to
+    # speaker_A, and the speaker stage has nothing to compare.
+    A, B = cfg["speaker_A"], cfg.get("speaker_B")
     audio_a = _find_file(A["audio"], AUDIO_DIRS)
-    audio_b = _find_file(B["audio"], AUDIO_DIRS)
-    label_a, label_b = str(A["label"]), str(B["label"])
+    label_a = str(A["label"])
+    audio_b = _find_file(B["audio"], AUDIO_DIRS) if B else None
+    label_b = str(B["label"]) if B else None
 
     # The pipeline compares the two microphones against each other. It stops
     # if the user has given the same audio twice.
-    if _same_recording(audio_a, audio_b):
+    if B and _same_recording(audio_a, audio_b):
         raise RuntimeError(
             "speaker_A and speaker_B are the same recording "
             f"({os.path.basename(audio_a)} and {os.path.basename(audio_b)} "
             "hold identical audio). The pipeline needs the two separate "
-            "microphone recordings of one conversation, one per speaker.")
+            "microphone recordings of one conversation, one per speaker. "
+            "For a single recording, leave speaker_B out.")
 
     # Transcription with faster-whisper, if it has not been done already
     language = str(cfg.get("language", "en")).lower()
     ts_a = _transcript_for(audio_a, A, language)
-    ts_b = _transcript_for(audio_b, B, language)
+    ts_b = _transcript_for(audio_b, B, language) if B else None
 
-    # A- import transcripts + word search 
-    tokens = (import_transcript(ts_a, label_a)
-              + import_transcript(ts_b, label_b))
+    # A- import transcripts + word search
+    tokens = import_transcript(ts_a, label_a)
+    if B:
+        tokens += import_transcript(ts_b, label_b)
 
     parsed = _parse_pairs(cfg["pairs"])
     sets = [(name, ws) for name, ws, _ in parsed]
@@ -284,8 +294,17 @@ def run_config(cfg):
     # the words exactly as declared: anything found outside this set was
     # reached through a neighbour spelling, and gets flagged VARIANT
     core_all = {clean(w) for _, ws in sets for w in ws}
-    cand = expand_words([w for _, ws in sets for w in ws],
-                        default_dict_path(SCRIPTS, language), language)
+    # The neighbour search catches a vowel the recogniser wrote differently
+    # (ship for sheep). Where the pairs differ in a consonant instead
+    # (petal/pedal), the neighbours are other words (puddle), and it can be
+    # switched off.
+    if cfg.get("spelling_variants", True) is False:
+        cand = {clean(w): [clean(w)] for _, ws in sets for w in ws}
+        print("Spelling variants off: the words are searched exactly as "
+              "written.")
+    else:
+        cand = expand_words([w for _, ws in sets for w in ws],
+                            default_dict_path(SCRIPTS, language), language)
     set_words = []
     for name, ws in sets:
         expanded = set()
@@ -316,8 +335,14 @@ def run_config(cfg):
             "Check the spelling of the pairs, and the analysis window if you "
             "set one.")
 
-    # B- speaker assignment + acoustic measurement 
-    inst = assign_speaker(matches, audio_a, audio_b, label_a, label_b)
+    # B- speaker assignment + acoustic measurement
+    # tracks recorded apart have no shared room sound to compare: each file's
+    # words then stay with that file's own speaker, as do a single
+    # recording's
+    if not B or cfg.get("separate_tracks"):
+        inst = assign_separate(matches, audio_a, audio_b, label_a, label_b)
+    else:
+        inst = assign_speaker(matches, audio_a, audio_b, label_a, label_b)
     # a pair that declared its own ceiling passes it to its own tokens
     for r in inst:
         comp = {clean(w) for w in str(r["Word"]).split("/")}
@@ -325,8 +350,9 @@ def run_config(cfg):
             if mf is not None and comp & sw:
                 r["MaxFormant"] = float(mf)
                 break
-    max_formant = {label_a: A.get("max_formant", 5500),
-                   label_b: B.get("max_formant", 5500)}
+    max_formant = {label_a: A.get("max_formant", 5500)}
+    if B:
+        max_formant[label_b] = B.get("max_formant", 5500)
     results = run_measurement(inst, max_formant)
 
     # C- annotate + write combined Excel 
