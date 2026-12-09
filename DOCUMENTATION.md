@@ -406,9 +406,9 @@ their vowel; for pairs that differ in a consonant it can be switched off with
 own DOI. Later versions extend the pipeline beyond that study; use the release
 that matches the work being cited.
 
-`v1.3.0` is the version used for the JASA Express Letters manuscript. It
-transcribes the whole recording, without the speech filter, and assigns each
-word to a speaker from the two transcripts and the microphones' local levels.
-It finds the vowel from the word's loudest voiced moment, and adds two
-recording setups (separate tracks, a single recording) and the option to
-switch the spelling variants off.
+`v1.3.0` is the version described and validated in a manuscript in
+preparation. It transcribes the whole recording, without the speech filter,
+and assigns each word to a speaker from the two transcripts and the
+microphones' local levels. It finds the vowel from the word's loudest voiced
+moment, and adds two recording setups (separate tracks, a single recording)
+and the option to switch the spelling variants off.
